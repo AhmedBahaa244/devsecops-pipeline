@@ -1,0 +1,69 @@
+# Configuration as code: the controller is built from this file on every start,
+# so nothing about the job is clicked in a browser and nothing survives the run.
+jenkins:
+  systemMessage: "devsecops-pipeline: an ephemeral controller for one pipeline"
+  numExecutors: 2
+  securityRealm:
+    local:
+      users:
+        - id: "ci"
+          password: "${JENKINS_ADMIN_PASSWORD}"
+  authorizationStrategy:
+    fullControlOnceLoggedInAuthorizationStrategy:
+      allowAnonymousRead: false
+  globalNodeProperties:
+    - envVars:
+        env:
+          - key: APP_REPO_URL
+            value: "${APP_REPO_URL}"
+
+unclassified:
+  location:
+    url: "http://localhost:8080/"
+    adminAddress: "nobody@example.invalid"
+  sonarGlobalConfiguration:
+    installations:
+      - name: "sonarqube"
+        serverUrl: "http://sonarqube:9000"
+        credentialsId: "sonar-token"
+
+credentials:
+  system:
+    domainCredentials:
+      - credentials:
+          - string:
+              scope: GLOBAL
+              id: "sonar-token"
+              secret: "${SONAR_TOKEN}"
+              description: "SonarQube user token for the scanner"
+          - usernamePassword:
+              scope: GLOBAL
+              id: "github-token"
+              username: "x-access-token"
+              password: "${GITHUB_TOKEN}"
+              description: "push the new image tag to the gitops branch"
+
+jobs:
+  - script: |
+      pipelineJob('shortlink') {
+        description('The pipeline this repository exists to prove.')
+        properties {
+          disableConcurrentBuilds()
+        }
+        parameters {
+          stringParam('BRANCH', 'main', 'Branch to build and analyse.')
+        }
+        definition {
+          cpsScm {
+            scm {
+              git {
+                remote {
+                  url(System.getenv('APP_REPO_URL'))
+                }
+                branch('*/main')
+              }
+            }
+            scriptPath('Jenkinsfile')
+          }
+        }
+      }

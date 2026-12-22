@@ -1,0 +1,13 @@
+configuration-as-code
+job-dsl
+git
+workflow-aggregator
+sonar
+credentials-binding
+plain-credentials
+matrix-auth
+junit
+timestamper
+ws-cleanup
+build-timeout
+pipeline-stage-view
