@@ -131,11 +131,6 @@ echo "scanner token: $(wc -c < /tmp/sonar-token) bytes, the value is never print
 
 bash scripts/sonar-quality-gate.sh "$SONAR_URL" "$auth"
 
-say "make the project judge the change, not the whole history"
-curl -s -u "$auth" -X POST "$SONAR_URL/api/new_code_periods/set" \
-  --data-urlencode "project=$PROJECT_KEY" \
-  --data-urlencode "type=PREVIOUS_VERSION" | jq -c .
-
 curl -s -u "$auth" -X POST "$SONAR_URL/api/webhooks/create" \
   --data-urlencode "name=jenkins" \
   --data-urlencode "url=http://host.docker.internal:8080/sonarqube-webhook/" \
@@ -176,8 +171,16 @@ if [ -z "$jenkins_up" ]; then
 fi
 
 say "the controller built its job from jenkins/casc.yaml"
-curl -s -u "$JENKINS_USER:$JENKINS_PASSWORD" "$JENKINS_URL/api/json?tree=jobs[name]" | jq -c .
-if ! curl -sf -o /dev/null -u "$JENKINS_USER:$JENKINS_PASSWORD" "$JENKINS_URL/job/shortlink/api/json"; then
+job_found=""
+for _ in $(seq 1 24); do
+  curl -s -u "$JENKINS_USER:$JENKINS_PASSWORD" "$JENKINS_URL/api/json?tree=jobs%5Bname%5D" | jq -c .
+  if curl -sf -o /dev/null -u "$JENKINS_USER:$JENKINS_PASSWORD" "$JENKINS_URL/job/shortlink/api/json"; then
+    job_found=yes
+    break
+  fi
+  sleep 5
+done
+if [ -z "$job_found" ]; then
   echo "the job was not created; the configuration as code did not apply"
   docker logs jenkins 2>&1 | grep -i -A10 'configuration-as-code' | tail -40
   exit 1
@@ -226,7 +229,7 @@ jenkins_wait() {
 
 failed_stage() {
   curl -s -u "$JENKINS_USER:$JENKINS_PASSWORD" \
-    "$JENKINS_URL/job/shortlink/$1/api/json?tree=stages[name,status]" \
+    "$JENKINS_URL/job/shortlink/$1/api/json?tree=stages%5Bname,status%5D" \
     | jq -r '[.stages[] | select(.status == "FAILED") | .name] | join(",")'
 }
 
@@ -242,9 +245,14 @@ say "the build log"
 curl -s -u "$JENKINS_USER:$JENKINS_PASSWORD" \
   "$JENKINS_URL/job/shortlink/$build_number/consoleText" | tail -120
 
+say "make the project judge the change, not the whole history"
+curl -s -u "$auth" -X POST "$SONAR_URL/api/new_code_periods/set" \
+  --data-urlencode "project=$PROJECT_KEY" \
+  --data-urlencode "type=PREVIOUS_VERSION" | jq -c .
+
 say "what the build says about itself"
 curl -s -u "$JENKINS_USER:$JENKINS_PASSWORD" \
-  "$JENKINS_URL/job/shortlink/$build_number/api/json?tree=result,stages[name,status]" \
+  "$JENKINS_URL/job/shortlink/$build_number/api/json?tree=result,stages%5Bname,status%5D" \
   | jq -c '{result: .result, stages: [.stages[] | {name, status}]}'
 
 say "the quality gate, read from SonarQube rather than from the build"
