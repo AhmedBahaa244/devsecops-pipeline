@@ -4,6 +4,8 @@ A small URL shortener and the pipeline that has to approve it before it reaches 
 
 I built this because my CV lists Jenkins and SonarQube and I had only met them in a lab, where somebody else had already set them up. Here I set them up, the job comes from a file in the repo, and the build goes red when the gates are unhappy. Every sentence below is something the CI asserts; if the behaviour changes, the build fails.
 
+The last run that went through all of it is [51025554742](https://github.com/AhmedBahaa244/devsecops-pipeline/actions/runs/51025554742): four jobs, and inside them the three builds described further down.
+
 ## What a push does
 
 GitHub Actions is the machine that starts things. It boots a Jenkins controller, triggers the build, and then checks what came out. The pipeline itself is the `Jenkinsfile`, and it runs on that controller in this order:
@@ -49,9 +51,9 @@ The controller is built from the Dockerfile on every run and thrown away after i
 
 ## The gates, and why they have numbers
 
-The quality gate is mine, not the default one, and it carries four numbers: coverage on new code at least 80%, duplicated lines on new code at most 3%, zero blocker issues, zero critical issues. A gate without numbers cannot fail, and a gate that cannot fail is a line in a log.
+The quality gate is mine, not the default one. It asks for coverage of at least 95% across the project, no more than 3% duplicated lines, zero blocker issues and zero critical issues, and it also looks at the coverage of new code when a build adds some. A gate without numbers cannot fail, and a gate that cannot fail is a line in a log.
 
-"New code" is the change in front of the gate, not the whole history. The pipeline passes the build number as the project version, so each build is compared with the one before it.
+The pipeline passes the build number as the project version, so each build is a version of the project and the server can compare it with the one before it.
 
 Trivy runs twice. Once with the full table in the log so a human can read it, once with `--exit-code 1` so the build can fail. It fails on HIGH and CRITICAL that have a fix. Vulnerabilities with no published fix do not fail the build, and the README says that in those words because "the scan passed" would otherwise read as "there are no vulnerabilities".
 
@@ -66,7 +68,7 @@ You can check it did the work rather than assume it: the Deployment carries `arg
 A gate nobody has seen fail is a guess. So the proof runs three builds:
 
 - build 1 on `main`: has to end green, with the gate OK and the cluster running the image it built
-- build 2 on the `gate-fail` branch, which has one module and no tests for it: the project's coverage stays above the 90% floor, so the build reaches the quality gate and has to be rejected there
+- build 2 on the `gate-fail` branch, which has one module and no tests for it: coverage lands at 94.1%, above the 90% the tests demand and below the 95% the gate demands, so the build reaches the quality gate and is rejected there
 - build 3 with `SCAN_IMAGE=python:3.8-slim`: an image that is old enough to have fixable HIGH vulnerabilities, so Trivy has to reject it
 
 The proof checks that each of those failures happened at the right stage. If a gate quietly stops working, the CI job goes red, which is the only way I trust it.
