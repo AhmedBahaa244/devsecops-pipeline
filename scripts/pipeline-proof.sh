@@ -264,7 +264,8 @@ curl -s -u "$JENKINS_USER:$JENKINS_PASSWORD" \
 say "make the project judge the change, not the whole history"
 curl -s -u "$auth" -X POST "$SONAR_URL/api/new_code_periods/set" \
   --data-urlencode "project=$PROJECT_KEY" \
-  --data-urlencode "type=PREVIOUS_VERSION" | jq -c .
+  --data-urlencode "type=PREVIOUS_VERSION" -o /tmp/newcode.json -w 'new code period: %{http_code}\n'
+cat /tmp/newcode.json
 
 say "what the build says about itself"
 curl -s -u "$JENKINS_USER:$JENKINS_PASSWORD" \

@@ -12,11 +12,14 @@ url="${1:?the SonarQube url, for example http://localhost:9000}"
 auth="${2:?user:password}"
 gate="${3:-shortlink}"
 
+# coverage and duplication are judged on the change, because a project that starts
+# at 20% coverage could otherwise never merge anything. Blockers and criticals are
+# judged on the whole project, because one of those anywhere is already too many.
 conditions=(
   "new_coverage:LT:80"
   "new_duplicated_lines_density:GT:3"
-  "new_blocker_violations:GT:0"
-  "new_critical_violations:GT:0"
+  "blocker_violations:GT:0"
+  "critical_violations:GT:0"
 )
 
 gate_id=$(curl -s -u "$auth" "$url/api/qualitygates/list" \

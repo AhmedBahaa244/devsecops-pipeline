@@ -52,6 +52,7 @@ jobs:
         }
         parameters {
           stringParam('BRANCH', 'main', 'Branch to build and analyse.')
+          stringParam('SCAN_IMAGE', '', 'Scan this image instead of the one this build makes. Used to test the scan gate.')
         }
         definition {
           cpsScm {
