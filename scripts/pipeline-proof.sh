@@ -19,8 +19,10 @@ JENKINS_USER="ci"
 PROJECT_KEY="shortlink"
 REGISTRY="localhost:5001"
 IMAGE="shortlink"
+# the pipeline tags the image with the short commit, so the proof knows what to expect
 CLUSTER="ci"
 ARGOCD_VERSION="${ARGOCD_VERSION:-v3.6.7}"
+COMMIT_TAG="$(git rev-parse --short=7 HEAD)"
 
 mkdir -p docs/proof
 LOG="docs/proof/pipeline-$(date -u +%Y%m%dT%H%M%SZ).log"
@@ -239,10 +241,10 @@ jenkins_wait() {
   BUILD_NUMBER_LAST="$number"
 }
 
-failed_stage() {
+# what a failing stage says in the log, since the stage api needs another plugin
+log_has() {
   curl -s -u "$JENKINS_USER:$JENKINS_PASSWORD" \
-    "$JENKINS_URL/job/shortlink/$1/api/json?tree=stages%5Bname,status%5D" \
-    | jq -r '[(.stages // [])[] | select(.status == "FAILED") | .name] | join(",")'
+    "$JENKINS_URL/job/shortlink/$1/consoleText" | grep -c "$2" || true
 }
 
 say "build 1: the pipeline on main, which has to end green"
@@ -292,8 +294,8 @@ jenkins_trigger "BRANCH=gate-fail"
 jenkins_wait "build 2" "$previous"
 gate_build="$BUILD_NUMBER_LAST"
 gate_build_result="$BUILD_NUMBER_RESULT"
-gate_build_stage=$(failed_stage "$gate_build")
-echo "build 2 ended as $gate_build_result, at stage: ${gate_build_stage:-none}"
+gate_rejected=$(log_has "$gate_build" "GATE-REJECTED")
+echo "build 2 ended as $gate_build_result, and said GATE-REJECTED $gate_rejected time(s)"
 curl -s -u "$JENKINS_USER:$JENKINS_PASSWORD" "$JENKINS_URL/job/shortlink/$gate_build/consoleText" | tail -20
 
 say "build 3: the Trivy gate has to reject a known-old image"
@@ -302,8 +304,8 @@ jenkins_trigger "BRANCH=main&SCAN_IMAGE=python:3.8-slim"
 jenkins_wait "build 3" "$previous"
 scan_build="$BUILD_NUMBER_LAST"
 scan_build_result="$BUILD_NUMBER_RESULT"
-scan_build_stage=$(failed_stage "$scan_build")
-echo "build 3 ended as $scan_build_result, at stage: ${scan_build_stage:-none}"
+scan_rejected=$(log_has "$scan_build" "SCAN-REJECTED")
+echo "build 3 ended as $scan_build_result, and said SCAN-REJECTED $scan_rejected time(s)"
 curl -s -u "$JENKINS_USER:$JENKINS_PASSWORD" "$JENKINS_URL/job/shortlink/$scan_build/consoleText" | tail -25
 
 say "the quality gate after the last analysis of main"
@@ -315,12 +317,12 @@ failed=0
 fail() { echo "FAIL: $*"; failed=1; }
 [ "$result" = "SUCCESS" ] || fail "the build ended as '$result', not SUCCESS"
 [ "$gate_status" = "OK" ] || fail "the quality gate is '$gate_status', not OK"
-[ "$running_image" = "$REGISTRY/$IMAGE:$build_number" ] || fail "the cluster runs '$running_image', the pipeline built '$REGISTRY/$IMAGE:$build_number'"
+[ "$running_image" = "$REGISTRY/$IMAGE:$COMMIT_TAG" ] || fail "the cluster runs '$running_image', the pipeline built '$REGISTRY/$IMAGE:$COMMIT_TAG'"
 [ -n "${tracking:-}" ] || fail "the deployment has no ArgoCD tracking annotation, so something else applied it"
 [ "$gate_build_result" = "FAILURE" ] || fail "the build on untested code ended as '$gate_build_result', it should have been rejected"
-[ "$gate_build_stage" = "Quality gate" ] || fail "the build on untested code failed at '$gate_build_stage', not at the quality gate"
+[ "$gate_rejected" != "0" ] || fail "the build on untested code did not report a rejected quality gate"
 [ "$scan_build_result" = "FAILURE" ] || fail "the build that scanned an old image ended as '$scan_build_result', it should have been rejected"
-[ "$scan_build_stage" = "Trivy scan" ] || fail "the old-image build failed at '$scan_build_stage', not at the Trivy gate"
+[ "$scan_rejected" != "0" ] || fail "the old-image build did not report a rejected scan"
 if [ "$failed" -ne 0 ]; then
   echo "the pipeline did not do what this repository says it does"
   exit 1

@@ -61,17 +61,25 @@ pipeline {
 
         stage('Quality gate') {
             steps {
-                timeout(time: 5, unit: 'MINUTES') {
-                    waitForQualityGate abortPipeline: true
+                script {
+                    try {
+                        timeout(time: 5, unit: 'MINUTES') {
+                            waitForQualityGate abortPipeline: true
+                        }
+                    } catch (err) {
+                        echo 'GATE-REJECTED: the SonarQube quality gate said no'
+                        throw err
+                    }
                 }
             }
         }
 
         stage('Build image') {
             steps {
+                script { env.TAG = env.GIT_COMMIT.take(7) }
                 sh '''
                     set -eu
-                    TAG="$BUILD_NUMBER"
+                    echo "tagging this image $TAG, from commit $GIT_COMMIT"
                     docker build -t "$REGISTRY/$IMAGE_NAME:$TAG" app/
                     docker image inspect --format '{{.Id}} {{.Size}} bytes' "$REGISTRY/$IMAGE_NAME:$TAG"
                 '''
@@ -82,11 +90,14 @@ pipeline {
             steps {
                 sh '''
                     set -eu
-                    target="${SCAN_IMAGE:-$REGISTRY/$IMAGE_NAME:$BUILD_NUMBER}"
+                    target="${SCAN_IMAGE:-$REGISTRY/$IMAGE_NAME:$TAG}"
                     echo "scanning $target"
                     trivy image --severity HIGH,CRITICAL --ignore-unfixed --scanners vuln "$target" || true
-                    trivy image --severity HIGH,CRITICAL --ignore-unfixed --scanners vuln \
-                        --exit-code 1 --quiet "$target"
+                    if ! trivy image --severity HIGH,CRITICAL --ignore-unfixed --scanners vuln \
+                        --exit-code 1 --quiet "$target"; then
+                        echo 'SCAN-REJECTED: trivy found a fixable HIGH or CRITICAL in the image'
+                        exit 1
+                    fi
                 '''
             }
         }
@@ -95,7 +106,7 @@ pipeline {
             steps {
                 sh '''
                     set -eu
-                    docker push "$REGISTRY/$IMAGE_NAME:$BUILD_NUMBER"
+                    docker push "$REGISTRY/$IMAGE_NAME:$TAG"
                 '''
             }
         }
@@ -110,12 +121,12 @@ pipeline {
                         rm -rf gitops-repo
                         git clone --quiet --branch "$GITOPS_BRANCH" "https://github.com/$REPO_SLUG.git" gitops-repo
                         cd gitops-repo
-                        sed -i "s|image: .*shortlink:.*|image: $REGISTRY/$IMAGE_NAME:$BUILD_NUMBER|" gitops/dev/deployment.yaml
+                        sed -i "s|image: .*shortlink:.*|image: $REGISTRY/$IMAGE_NAME:$TAG|" gitops/dev/deployment.yaml
                         git diff --stat
                         git config user.name "jenkins"
                         git config user.email "jenkins@example.invalid"
                         git add gitops/dev/deployment.yaml
-                        git commit -m "deploy shortlink $BUILD_NUMBER, built by build $BUILD_NUMBER"
+                        git commit -m "deploy shortlink $TAG, built by build $BUILD_NUMBER"
                         printf '#!/bin/sh\necho "%s"\n' "$GIT_PASS" > /tmp/askpass
                         chmod 700 /tmp/askpass
                         GIT_ASKPASS=/tmp/askpass git push --quiet origin "$GITOPS_BRANCH"
@@ -144,7 +155,7 @@ pipeline {
                     running=$(kubectl -n "$APP_NAMESPACE" get deployment shortlink \
                         -o jsonpath='{.spec.template.spec.containers[0].image}')
                     echo "running image: $running"
-                    test "$running" = "$REGISTRY/$IMAGE_NAME:$BUILD_NUMBER"
+                    test "$running" = "$REGISTRY/$IMAGE_NAME:$TAG"
                 '''
             }
         }
