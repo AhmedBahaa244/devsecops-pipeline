@@ -16,6 +16,7 @@ gate="${3:-shortlink}"
 # at 20% coverage could otherwise never merge anything. Blockers and criticals are
 # judged on the whole project, because one of those anywhere is already too many.
 conditions=(
+  "coverage:LT:95"
   "new_coverage:LT:80"
   "new_duplicated_lines_density:GT:3"
   "blocker_violations:GT:0"
