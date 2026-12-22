@@ -4,7 +4,7 @@ A small URL shortener and the pipeline that has to approve it before it reaches 
 
 I built this because my CV lists Jenkins and SonarQube and I had only met them in a lab, where somebody else had already set them up. Here I set them up, the job comes from a file in the repo, and the build goes red when the gates are unhappy. Every sentence below is something the CI asserts; if the behaviour changes, the build fails.
 
-The last run that went through all of it is [51025554742](https://github.com/AhmedBahaa244/devsecops-pipeline/actions/runs/51025554742): four jobs, and inside them the three builds described further down.
+The last run that went through all of it is [51027690795](https://github.com/AhmedBahaa244/devsecops-pipeline/actions/runs/51027690795): four jobs, all green, and inside them the three builds described further down.
 
 ## What a push does
 
