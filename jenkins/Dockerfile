@@ -8,6 +8,7 @@ USER root
 ARG TRIVY_VERSION=v0.77.0
 ARG SONAR_SCANNER_VERSION=8.5.0.16571
 ARG DOCKER_CLI_VERSION=27.5.1
+ARG KUBECTL_VERSION=v1.33.4
 
 ENV DEBIAN_FRONTEND=noninteractive
 
@@ -30,6 +31,11 @@ RUN curl -sSLo /tmp/docker.tgz \
  && tar -xzf /tmp/docker.tgz -C /tmp \
  && install -m 0755 /tmp/docker/docker /usr/local/bin/docker \
  && rm -rf /tmp/docker /tmp/docker.tgz
+
+RUN curl -sSLo /usr/local/bin/kubectl \
+      "https://dl.k8s.io/release/${KUBECTL_VERSION}/bin/linux/amd64/kubectl" \
+ && chmod 0755 /usr/local/bin/kubectl \
+ && kubectl version --client=true
 
 RUN curl -sSfL https://raw.githubusercontent.com/aquasecurity/trivy/main/contrib/install.sh \
       | sh -s -- -b /usr/local/bin "${TRIVY_VERSION}" \

@@ -1,0 +1,14 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: shortlink
+  namespace: devsecops
+  labels:
+    app.kubernetes.io/name: shortlink
+spec:
+  selector:
+    app.kubernetes.io/name: shortlink
+  ports:
+    - name: http
+      port: 80
+      targetPort: http

@@ -1,0 +1,22 @@
+# ArgoCD's view of the deployment. The pipeline never applies this; the cluster
+# has it, and ArgoCD keeps the cluster matching the gitops/dev branch.
+apiVersion: argoproj.io/v1alpha1
+kind: Application
+metadata:
+  name: shortlink
+  namespace: argocd
+spec:
+  project: default
+  source:
+    repoURL: https://github.com/AhmedBahaa244/devsecops-pipeline.git
+    targetRevision: gitops/dev
+    path: gitops/dev
+  destination:
+    server: https://kubernetes.default.svc
+    namespace: devsecops
+  syncPolicy:
+    automated:
+      prune: true
+      selfHeal: true
+    syncOptions:
+      - CreateNamespace=true
