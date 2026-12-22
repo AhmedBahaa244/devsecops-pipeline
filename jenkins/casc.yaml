@@ -24,7 +24,7 @@ unclassified:
   sonarGlobalConfiguration:
     installations:
       - name: "sonarqube"
-        serverUrl: "http://sonarqube:9000"
+        serverUrl: "http://localhost:9000"
         credentialsId: "sonar-token"
 
 credentials:
