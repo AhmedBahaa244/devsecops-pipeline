@@ -187,13 +187,23 @@ if [ -z "$job_found" ]; then
 fi
 
 jenkins_trigger() {
-  local query="$1"
-  crumb_field=$(curl -s -u "$JENKINS_USER:$JENKINS_PASSWORD" "$JENKINS_URL/crumbIssuer/api/json" | jqget '.crumbRequestField // empty')
-  crumb_value=$(curl -s -u "$JENKINS_USER:$JENKINS_PASSWORD" "$JENKINS_URL/crumbIssuer/api/json" | jqget '.crumb // empty')
-  curl -s -o /dev/null -w 'buildWithParameters %{http_code}\n' \
+  local query="$1" code
+  # the crumb belongs to the session that asked for it, so both calls share a cookie jar
+  crumb_json=$(curl -s -c /tmp/jar -b /tmp/jar -u "$JENKINS_USER:$JENKINS_PASSWORD" \
+    "$JENKINS_URL/crumbIssuer/api/json")
+  crumb_field=$(echo "$crumb_json" | jqget '.crumbRequestField // empty')
+  crumb_value=$(echo "$crumb_json" | jqget '.crumb // empty')
+  echo "crumb: ${crumb_field:-none}"
+  code=$(curl -s -c /tmp/jar -b /tmp/jar -o /tmp/trigger.txt -w '%{http_code}' \
     -u "$JENKINS_USER:$JENKINS_PASSWORD" \
     -H "${crumb_field:-X-No-Crumb}: ${crumb_value:-none}" \
-    -X POST "$JENKINS_URL/job/shortlink/buildWithParameters?$query"
+    -X POST "$JENKINS_URL/job/shortlink/buildWithParameters?$query")
+  echo "buildWithParameters $code"
+  if [ "$code" -ge 300 ]; then
+    echo "the trigger was refused, and this is what the controller said:"
+    head -20 /tmp/trigger.txt
+    exit 1
+  fi
 }
 
 jenkins_wait() {
