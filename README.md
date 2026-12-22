@@ -1,66 +1,111 @@
 # devsecops-pipeline
 
-An end-to-end DevSecOps pipeline for one small service: Jenkins runs the
-pipeline, SonarQube holds a quality gate that can fail it, Trivy scans the image
-and can fail it again, and ArgoCD deploys what passed to a real Kubernetes
-cluster.
+A small URL shortener and the pipeline that has to approve it before it reaches a cluster. Jenkins runs the pipeline, SonarQube holds a quality gate, Trivy scans the image, and ArgoCD is the only thing that deploys.
 
-I am building this because my CV lists Jenkins, SonarQube and Trivy and I have
-only touched them in a lab. Here they run for real, and every claim in this
-README is asserted by CI that fails when the behaviour does not happen.
+I built this because my CV lists Jenkins and SonarQube and I had only met them in a lab, where somebody else had already set them up. Here I set them up, the job comes from a file in the repo, and the build goes red when the gates are unhappy. Every sentence below is something the CI asserts; if the behaviour changes, the build fails.
 
-Status: phase 1 of 5. The service, its tests, the image, the lint jobs and the
-image scan are in and green. Jenkins, SonarQube, ArgoCD and the negative proofs
-come next, and the README will describe them once they exist rather than before.
+## What a push does
 
-## What is in it
+GitHub Actions is the machine that starts things. It boots a Jenkins controller, triggers the build, and then checks what came out. The pipeline itself is the `Jenkinsfile`, and it runs on that controller in this order:
+
+1. checks out the branch
+2. runs the tests and needs 90% coverage before it continues
+3. sends the analysis to SonarQube
+4. waits for the quality gate, and stops if the gate says no
+5. builds the image
+6. scans the image with Trivy, and stops if the scan finds something it can fix
+7. pushes the image to a registry
+8. writes the new tag into `gitops/dev/deployment.yaml` and commits it to the `gitops/dev` branch
+9. waits for ArgoCD to sync that commit
+10. checks the image running in the cluster is the exact image it just built, then calls the app from inside the pod
+
+Steps 5 to 10 only happen if the gate passed. That ordering is the whole point of the project.
+
+## The app
+
+A URL shortener: `POST /shorten` gives you a code, `GET /<code>` redirects, `GET /stats` counts. Flask, gunicorn, and a dictionary in memory behind a lock.
+
+It is small because the pipeline is the subject. It still has to be real enough that a test can fail, an image can be scanned, and a pod can be unhealthy.
+
+The image runs as uid 10001 with a read-only root filesystem. That last part broke gunicorn the first time: it writes a temporary file, and with a read-only `/tmp` it dies. There is an `emptyDir` mounted on `/tmp` now, which is a nicer thing to have learned from a crash than from a blog post.
+
+## The pipeline in this repo
 
 ```
-app/
-  src/shortlink/         the service: a URL shortener, Flask, no database
-  tests/                 pytest, coverage enforced by CI
-  Dockerfile             python:3.12-slim, runs as uid 10001, gunicorn
-.github/workflows/ci.yml lint, tests and image, Trivy scan
-.yamllint.yaml           the YAML lint rules
+Jenkinsfile              the pipeline itself
+jenkins/Dockerfile       the controller: plugins, trivy, sonar-scanner, kubectl, docker cli
+jenkins/casc.yaml        the job, the credentials and the SonarQube server, as code
+jenkins/plugins.txt      the plugins, pinned in the image
+sonar-project.properties where the sources and the coverage report are
+scripts/pipeline-proof.sh    starts everything, runs the build, asserts the result
+scripts/sonar-quality-gate.sh    creates the gate and its four conditions
+gitops/application.yaml  ArgoCD's view of the deployment
+gitops/dev/              what ArgoCD applies: namespace, deployment, service
+docs/guide-ar.md         the Arabic walkthrough, phase by phase
+docs/interview-notes.md  the questions this invites, answered
 ```
 
-The service keeps links in memory. It is small on purpose: the subject of this
-repository is the pipeline, and the app exists to give the pipeline something
-real to test, scan and deploy.
+The controller is built from the Dockerfile on every run and thrown away after it. Nothing is clicked in a browser, so nothing exists only in one machine's memory.
 
-## Running it
+## The gates, and why they have numbers
 
-```bash
-python3 -m venv .venv && . .venv/bin/activate
-pip install -r app/requirements-dev.txt
-cd app && pytest --cov=src --cov-report=term-missing
+The quality gate is mine, not the default one, and it carries four numbers: coverage on new code at least 80%, duplicated lines on new code at most 3%, zero blocker issues, zero critical issues. A gate without numbers cannot fail, and a gate that cannot fail is a line in a log.
 
-docker build -t shortlink:dev app/
-docker run -p 8080:8080 shortlink:dev
-curl -X POST localhost:8080/shorten -H 'content-type: application/json' \
-  -d '{"url":"https://example.com/a-long-path?q=1"}'
-```
+"New code" is the change in front of the gate, not the whole history. The pipeline passes the build number as the project version, so each build is compared with the one before it.
+
+Trivy runs twice. Once with the full table in the log so a human can read it, once with `--exit-code 1` so the build can fail. It fails on HIGH and CRITICAL that have a fix. Vulnerabilities with no published fix do not fail the build, and the README says that in those words because "the scan passed" would otherwise read as "there are no vulnerabilities".
+
+## Why ArgoCD and not kubectl
+
+Jenkins does not have cluster admin here. It writes a tag into git, and ArgoCD, which is watching that branch, applies it. Two consequences I wanted: rolling back is reverting a commit, and the thing that built the image is not the thing that can change the cluster.
+
+You can check it did the work rather than assume it: the Deployment carries `argocd.argoproj.io/tracking-id`, which ArgoCD adds and `kubectl apply` does not. The pipeline also compares the image in the cluster with the image it built, and fails if they differ.
+
+## Proving the gates actually fail
+
+A gate nobody has seen fail is a guess. So the proof runs three builds:
+
+- build 1 on `main`: has to end green, with the gate OK and the cluster running the image it built
+- build 2 on the `gate-fail` branch, which has one module and no tests for it: the project's coverage stays above the 90% floor, so the build reaches the quality gate and has to be rejected there
+- build 3 with `SCAN_IMAGE=python:3.8-slim`: an image that is old enough to have fixable HIGH vulnerabilities, so Trivy has to reject it
+
+The proof checks that each of those failures happened at the right stage. If a gate quietly stops working, the CI job goes red, which is the only way I trust it.
+
+## What went wrong on the way
+
+The first version of the image ran gunicorn with two workers. The store is a dictionary in the process, so each worker had its own copy: a code shortened on one worker returned 404 on the other. The test that caught it was the one that follows the redirect over HTTP, and it failed about half the time. One worker with threads now, and the deployment is one replica for the same reason.
+
+The Trivy install step died on a 404: the release asset for the version I pinned no longer exists at that path. Pinned to a version that does.
+
+`curl` reads the square brackets in `?tree=jobs[name]` as a glob and exits with "URL malformed". The brackets are percent-encoded now.
 
 ## What the CI proves
 
-**Lint** lints the YAML, lints the Dockerfile with hadolint, shellchecks the
-scripts, and compiles the Python.
+Four jobs.
 
-**Tests and the image** runs pytest with a coverage floor of 90%, builds the
-image, starts it, and then talks to it over HTTP: the health endpoint answers, a
-URL is shortened, following the code returns a 302 to the original address, and
-the hit is counted. A separate step asserts the container does not run as root.
+**Lint** runs yamllint, hadolint on the Dockerfile, shellcheck on the scripts, and compiles the Python.
 
-**Image scan** runs Trivy over the image twice: once printing the full table to
-the log, then again as a gate that fails the build on any fixable HIGH or
-CRITICAL vulnerability. Vulnerabilities with no published fix do not fail the
-build, and that is the only thing the gate ignores.
+**Tests and the image** runs pytest with the 90% floor, builds the image, starts it, and talks to it over HTTP: the health endpoint answers, a URL is shortened, following the code returns a 302 to the original address, the hit is counted, and the container is not running as root.
+
+**Image scan** runs Trivy over the image and fails on any fixable HIGH or CRITICAL.
+
+**Jenkins pipeline and quality gate** starts a registry, a kind cluster with ArgoCD, a SonarQube and a Jenkins controller, runs the three builds above, and asserts the build results, the failed stage of each, the quality gate read from SonarQube, the image in the cluster, the ArgoCD tracking annotation, and the app answering from inside the pod.
 
 ## What it does not do
 
-- Nothing runs on a managed cluster.
-- The scan covers the image's operating system packages and the Python packages
-  in it. It does not scan the source tree for secrets or misconfiguration yet.
-- There is no SonarQube gate yet, no Jenkins job yet, and nothing is deployed
-  yet. Those are the next phases and this section will say what they do not do
-  when they are in.
+- The controller is ephemeral. It lives for one run, on HTTP, with a password generated per run. No agents, no persistence, no single sign-on.
+- SonarQube is ephemeral too. No history across runs, no branches, no trend.
+- The registry is local to the runner and plain HTTP. No image signing, no SBOM, no admission controller refusing unsigned images.
+- No secret scanning, no IaC misconfiguration scan.
+- The store is in memory, so one replica and no durability. Restarting the pod loses every link.
+- One environment. No staging, no approval before production, no rollback rehearsal.
+
+## Running it yourself
+
+Needs Docker, kind and kubectl.
+
+```bash
+bash scripts/pipeline-proof.sh
+```
+
+It starts everything, runs the builds, prints the transcript and exits non-zero if any assertion fails. The Jenkins controller is left running on `http://localhost:8080` (user `ci`, password in the first lines of the transcript) if you want to click through it.

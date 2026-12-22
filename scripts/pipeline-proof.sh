@@ -30,7 +30,7 @@ say() { printf '\n=== %s ===\n' "$*"; }
 random_password() {
   python3 -c 'import secrets, string; print("".join(secrets.choice(string.ascii_letters + string.digits) for _ in range(24)))'
 }
-jqget() { jq -r "$1"; }
+jqget() { jq -r "$1" 2>/dev/null || true; }
 
 JENKINS_PASSWORD="$(random_password)"
 SONAR_ADMIN_PASSWORD="$(random_password)"
@@ -200,7 +200,7 @@ jenkins_wait() {
   local label="$1" previous="$2" number="" building result
   for _ in $(seq 1 60); do
     number=$(curl -s -u "$JENKINS_USER:$JENKINS_PASSWORD" \
-      "$JENKINS_URL/job/shortlink/lastBuild/api/json?tree=number" | jqget '.number // empty')
+      "$JENKINS_URL/job/shortlink/api/json?tree=lastBuild%5Bnumber%5D" | jqget '.lastBuild.number // empty')
     if [ -n "$number" ] && [ "$number" != "$previous" ]; then
       break
     fi
@@ -235,7 +235,7 @@ failed_stage() {
 
 say "build 1: the pipeline on main, which has to end green"
 previous=$(curl -s -u "$JENKINS_USER:$JENKINS_PASSWORD" \
-  "$JENKINS_URL/job/shortlink/lastBuild/api/json?tree=number" | jqget '.number // empty')
+  "$JENKINS_URL/job/shortlink/api/json?tree=lastBuild%5Bnumber%5D" | jqget '.lastBuild.number // empty')
 jenkins_trigger "BRANCH=main"
 jenkins_wait "build 1" "$previous"
 build_number="$BUILD_NUMBER_LAST"
