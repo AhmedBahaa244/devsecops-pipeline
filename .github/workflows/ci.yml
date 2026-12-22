@@ -1,0 +1,136 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  IMAGE: shortlink:ci
+  TRIVY_VERSION: v0.58.1
+
+jobs:
+  lint:
+    name: Lint
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: yamllint
+        run: |
+          set -euo pipefail
+          python3 -m pip install --quiet yamllint==1.35.1
+          yamllint -c .yamllint.yaml .github/workflows/ app/
+
+      - name: hadolint the Dockerfile
+        run: |
+          set -euo pipefail
+          curl -sSLo /tmp/hadolint https://github.com/hadolint/hadolint/releases/download/v2.12.0/hadolint-Linux-x86_64
+          chmod +x /tmp/hadolint
+          /tmp/hadolint --failure-threshold warning app/Dockerfile
+
+      - name: shellcheck the scripts
+        run: |
+          set -euo pipefail
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq shellcheck
+          shopt -s nullglob
+          for f in scripts/*.sh; do echo "checking $f"; shellcheck "$f"; done
+
+      - name: Python syntax
+        run: python3 -m compileall -q app/src app/tests
+
+  app:
+    name: Tests and the image
+    runs-on: ubuntu-latest
+    needs: lint
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          cache: pip
+          cache-dependency-path: app/requirements-dev.txt
+
+      - name: Unit tests with a coverage floor
+        working-directory: app
+        run: |
+          set -euo pipefail
+          python3 -m pip install --quiet -r requirements-dev.txt
+          python3 -m pytest --cov=src --cov-report=term-missing \
+            --cov-report=xml:coverage.xml --cov-fail-under=90
+
+      - name: Build the image
+        run: docker build -t "$IMAGE" app/
+
+      - name: Start it and talk to it over HTTP
+        run: |
+          set -euo pipefail
+          docker run -d --name shortlink -p 8080:8080 "$IMAGE"
+          for _ in $(seq 1 30); do
+            if curl -fsS http://localhost:8080/healthz >/dev/null; then break; fi
+            sleep 1
+          done
+          curl -fsS http://localhost:8080/healthz
+          code=$(curl -fsS -X POST http://localhost:8080/shorten \
+            -H 'content-type: application/json' \
+            -d '{"url":"https://example.com/a-long-path?q=1"}' | tee /tmp/shorten.json | jq -r .code)
+          echo "code=$code"
+          test -n "$code"
+          status=$(curl -s -o /dev/null -w '%{http_code}' "http://localhost:8080/$code")
+          echo "follow status=$status"
+          test "$status" = "302"
+          location=$(curl -s -o /dev/null -w '%{redirect_url}' "http://localhost:8080/$code")
+          echo "location=$location"
+          test "$location" = "https://example.com/a-long-path?q=1"
+          curl -fsS http://localhost:8080/stats
+          echo "the container answers, shortens, redirects and counts"
+          docker logs shortlink | tail -5
+
+      - name: The image runs as a non-root user
+        run: |
+          set -euo pipefail
+          uid=$(docker run --rm --entrypoint id "$IMAGE" -u)
+          echo "uid inside the image: $uid"
+          test "$uid" != "0"
+
+  scan:
+    name: Image scan (Trivy)
+    runs-on: ubuntu-latest
+    needs: app
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Build the image
+        run: docker build -t "$IMAGE" app/
+
+      - name: Install Trivy
+        run: |
+          set -euo pipefail
+          curl -sSfL https://raw.githubusercontent.com/aquasecurity/trivy/main/contrib/install.sh \
+            | sudo sh -s -- -b /usr/local/bin "${TRIVY_VERSION}"
+          trivy --version
+
+      - name: The scan, in full, in the log
+        run: |
+          set -euo pipefail
+          trivy image --severity HIGH,CRITICAL --ignore-unfixed --scanners vuln "$IMAGE" || true
+
+      - name: The gate
+        run: |
+          set -euo pipefail
+          echo "failing the build if a fixable HIGH or CRITICAL vulnerability is in the image"
+          trivy image --severity HIGH,CRITICAL --ignore-unfixed --scanners vuln \
+            --exit-code 1 --quiet "$IMAGE"

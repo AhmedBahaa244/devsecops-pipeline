@@ -1,0 +1,6 @@
+tests/
+requirements-dev.txt
+pytest.ini
+__pycache__/
+.pytest_cache/
+coverage.xml
