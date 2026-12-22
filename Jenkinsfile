@@ -76,10 +76,12 @@ pipeline {
 
         stage('Build image') {
             steps {
-                script { env.TAG = env.GIT_COMMIT.take(7) }
+                script {
+                    env.TAG = sh(script: 'git rev-parse --short=7 HEAD', returnStdout: true).trim()
+                }
                 sh '''
                     set -eu
-                    echo "tagging this image $TAG, from commit $GIT_COMMIT"
+                    echo "tagging this image $TAG"
                     docker build -t "$REGISTRY/$IMAGE_NAME:$TAG" app/
                     docker image inspect --format '{{.Id}} {{.Size}} bytes' "$REGISTRY/$IMAGE_NAME:$TAG"
                 '''
