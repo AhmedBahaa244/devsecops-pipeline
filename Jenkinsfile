@@ -22,7 +22,7 @@ pipeline {
         stage('Checkout') {
             steps {
                 checkout([$class: 'GitSCM',
-                          branches: [[name: params.BRANCH]],
+                          branches: [[name: "*/${params.BRANCH}"]],
                           userRemoteConfigs: [[url: env.APP_REPO_URL]]])
             }
         }

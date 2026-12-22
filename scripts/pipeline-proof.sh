@@ -298,7 +298,7 @@ gate_build="$BUILD_NUMBER_LAST"
 gate_build_result="$BUILD_NUMBER_RESULT"
 gate_rejected=$(log_has "$gate_build" "GATE-REJECTED")
 echo "build 2 ended as $gate_build_result, and said GATE-REJECTED $gate_rejected time(s)"
-curl -s -u "$JENKINS_USER:$JENKINS_PASSWORD" "$JENKINS_URL/job/shortlink/$gate_build/consoleText" | tail -20
+curl -s -u "$JENKINS_USER:$JENKINS_PASSWORD" "$JENKINS_URL/job/shortlink/$gate_build/consoleText" | tail -40
 
 say "build 3: the Trivy gate has to reject a known-old image"
 previous="$gate_build"
