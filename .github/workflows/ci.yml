@@ -15,7 +15,7 @@ permissions:
 
 env:
   IMAGE: shortlink:ci
-  TRIVY_VERSION: v0.58.1
+  TRIVY_VERSION: v0.77.0
 
 jobs:
   lint:
