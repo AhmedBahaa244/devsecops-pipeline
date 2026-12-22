@@ -91,8 +91,9 @@ jobs:
           status=$(curl -s -o /dev/null -w '%{http_code}' "http://localhost:8080/$code")
           echo "follow status=$status"
           test "$status" = "302"
-          location=$(curl -s -D - -o /dev/null "http://localhost:8080/$code" \
-            | tr -d '\r' | awk 'tolower($1) == "location:" {print $2}')
+          headers=$(curl -s -D - -o /dev/null "http://localhost:8080/$code" | tr -d '\r')
+          echo "$headers"
+          location=$(echo "$headers" | awk 'tolower($1) == "location:" {print $2}')
           echo "location=$location"
           test "$location" = "https://example.com/a-long-path?q=1"
           curl -fsS http://localhost:8080/stats

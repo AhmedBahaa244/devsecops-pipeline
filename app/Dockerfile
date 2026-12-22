@@ -18,4 +18,7 @@ USER 10001:10001
 
 EXPOSE 8080
 
-CMD ["gunicorn", "--bind", "0.0.0.0:8080", "--workers", "2", "--access-logfile", "-", "shortlink.wsgi:app"]
+# One worker with threads, not several workers: the links live in this process,
+# so a second process would have its own copy and half the lookups would 404.
+CMD ["gunicorn", "--bind", "0.0.0.0:8080", "--workers", "1", "--threads", "4", \
+     "--access-logfile", "-", "shortlink.wsgi:app"]
