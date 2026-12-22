@@ -70,6 +70,8 @@ containerdConfigPatches:
   - |-
     [plugins."io.containerd.grpc.v1.cri".registry.mirrors."localhost:5001"]
       endpoint = ["http://kind-registry:5000"]
+    [plugins."io.containerd.cri.v1.images".registry.mirrors."localhost:5001"]
+      endpoint = ["http://kind-registry:5000"]
 KIND
 kind delete cluster --name "$CLUSTER" >/dev/null 2>&1 || true
 kind create cluster --name "$CLUSTER" --config /tmp/kind-config.yaml --wait 180s
