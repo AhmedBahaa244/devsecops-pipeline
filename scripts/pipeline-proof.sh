@@ -139,12 +139,14 @@ curl -s -u "$auth" -X POST "$SONAR_URL/api/webhooks/create" \
 # -------------------------------------------------------------------- jenkins
 say "build and start the controller"
 docker build -t devsecops-jenkins:ci jenkins/
+# the runner's kubeconfig is 0600 and the controller runs as another uid, so hand it a readable copy
+install -m 0644 "$HOME/.kube/config" /tmp/kubeconfig
 docker rm -f jenkins >/dev/null 2>&1 || true
 docker run -d --name jenkins --network host \
   --group-add "$(stat -c '%g' /var/run/docker.sock)" \
   -v /var/run/docker.sock:/var/run/docker.sock \
   -v "$PWD/jenkins/casc.yaml:/var/jenkins_home/casc.yaml:ro" \
-  -v "$HOME/.kube:/var/jenkins_home/.kube:ro" \
+  -v /tmp/kubeconfig:/var/jenkins_home/.kube/config:ro \
   -e CASC_JENKINS_CONFIG=/var/jenkins_home/casc.yaml \
   -e KUBECONFIG=/var/jenkins_home/.kube/config \
   -e JENKINS_ADMIN_PASSWORD="$JENKINS_PASSWORD" \
@@ -240,7 +242,7 @@ jenkins_wait() {
 failed_stage() {
   curl -s -u "$JENKINS_USER:$JENKINS_PASSWORD" \
     "$JENKINS_URL/job/shortlink/$1/api/json?tree=stages%5Bname,status%5D" \
-    | jq -r '[.stages[] | select(.status == "FAILED") | .name] | join(",")'
+    | jq -r '[(.stages // [])[] | select(.status == "FAILED") | .name] | join(",")'
 }
 
 say "build 1: the pipeline on main, which has to end green"
@@ -263,7 +265,7 @@ curl -s -u "$auth" -X POST "$SONAR_URL/api/new_code_periods/set" \
 say "what the build says about itself"
 curl -s -u "$JENKINS_USER:$JENKINS_PASSWORD" \
   "$JENKINS_URL/job/shortlink/$build_number/api/json?tree=result,stages%5Bname,status%5D" \
-  | jq -c '{result: .result, stages: [.stages[] | {name, status}]}'
+  | jq -c '{result: .result, stages: [(.stages // [])[] | {name, status}]}'
 
 say "the quality gate, read from SonarQube rather than from the build"
 gate_status=$(curl -s -u "$auth" "$SONAR_URL/api/qualitygates/project_status?projectKey=$PROJECT_KEY" | jqget '.projectStatus.status // empty')
