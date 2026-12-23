@@ -100,12 +100,71 @@ Four jobs.
 
 - The controller is ephemeral. It lives for one run, on HTTP, with a password generated per run. No agents, no persistence, no single sign-on.
 - SonarQube is ephemeral too. No history across runs, no branches, no trend.
-- The registry is local to the runner and plain HTTP. No image signing, no SBOM, no admission controller refusing unsigned images.
-- No secret scanning, no IaC misconfiguration scan.
-- The store is in memory, so one replica and no durability. Restarting the pod loses every link.
-- One environment. No staging, no approval before production, no rollback rehearsal.
+- The registry is local to the runner and plain HTTP. No image signing, no SBOM, no admission control## Run it locally
 
-## Running it yourself
+Every step the CI runs can be run on one machine. The commands below are the
+ones in `.github/workflows/ci.yml`, in the same order, so a green run here and a
+green run there mean the same thing.
+
+### The app on its own
+
+```bash
+cd app
+python3 -m pip install -r requirements-dev.txt
+python3 -m pytest --cov=src --cov-report=term-missing --cov-fail-under=90
+```
+
+The 90% coverage floor is the CI's own; the step fails below it.
+
+```bash
+docker build -t shortlink:local .
+docker run -d --name shortlink -p 8080:8080 shortlink:local
+
+curl -fsS http://localhost:8080/healthz
+
+code=$(curl -fsS -X POST http://localhost:8080/shorten \
+  -H 'content-type: application/json' \
+  -d '{"url":"https://example.com/a-long-path?q=1"}' | jq -r .code)
+
+curl -s -o /dev/null -w '%{http_code}\n' "http://localhost:8080/$code"   # 302
+curl -s -D - -o /dev/null "http://localhost:8080/$code" | tr -d '\r' | grep -i '^location:'
+curl -fsS http://localhost:8080/stats
+
+docker run --rm --entrypoint id shortlink:local -u    # 10001, not 0
+
+docker logs shortlink
+docker rm -f shortlink
+```
+
+### The scan, with the same gate
+
+```bash
+curl -sSfL https://raw.githubusercontent.com/aquasecurity/trivy/main/contrib/install.sh \
+  | sudo sh -s -- -b /usr/local/bin v0.77.0
+
+# the readable table the log shows
+trivy image --severity HIGH,CRITICAL --ignore-unfixed --scanners vuln shortlink:local
+
+# the gate: a non-zero exit on a fixable HIGH or CRITICAL
+trivy image --severity HIGH,CRITICAL --ignore-unfixed --scanners vuln \
+  --exit-code 1 --quiet shortlink:local
+```
+
+### The linters
+
+```bash
+python3 -m pip install --quiet yamllint==1.35.1
+yamllint -c .yamllint.yaml .github/workflows/ app/
+
+curl -sSLo /tmp/hadolint https://github.com/hadolint/hadolint/releases/download/v2.12.0/hadolint-Linux-x86_64
+chmod +x /tmp/hadolint
+/tmp/hadolint --failure-threshold warning app/Dockerfile
+
+for f in scripts/*.sh; do shellcheck "$f"; done
+python3 -m compileall -q app/src app/tests
+```
+
+### Jenkins, the quality gate and the cluster
 
 Needs Docker, kind and kubectl.
 
@@ -113,4 +172,8 @@ Needs Docker, kind and kubectl.
 bash scripts/pipeline-proof.sh
 ```
 
-It starts everything, runs the builds, prints the transcript and exits non-zero if any assertion fails. The Jenkins controller is left running on `http://localhost:8080` (user `ci`, password in the first lines of the transcript) if you want to click through it.
+It starts a local registry, a kind cluster with ArgoCD, a SonarQube and a
+Jenkins controller, runs the three builds, prints the transcript and exits
+non-zero if any assertion fails. The controller is left running on
+`http://localhost:8080` (user `ci`, password in the first lines of the
+transcript) if you want to click through it.
