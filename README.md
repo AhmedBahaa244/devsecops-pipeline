@@ -177,3 +177,32 @@ Jenkins controller, runs the three builds, prints the transcript and exits
 non-zero if any assertion fails. The controller is left running on
 `http://localhost:8080` (user `ci`, password in the first lines of the
 transcript) if you want to click through it.
+
+## Toolchain and pinned versions
+
+A version that moves under you is a build that fails for a reason you did not
+cause. Everything the pipeline depends on is pinned, and bumping one is a commit
+that says so.
+
+| Tool | Version | Pinned in |
+| --- | --- | --- |
+| Python for the tests | 3.12 | `.github/workflows/ci.yml` |
+| Python for the image | `3.12-slim-bookworm` | `app/Dockerfile` |
+| Coverage floor | 90% | `ci.yml`, `--cov-fail-under=90` |
+| yamllint | 1.35.1 | `ci.yml` |
+| hadolint | v2.12.0 | `ci.yml` |
+| shellcheck | the runner's package | `ci.yml`, `apt-get install shellcheck` |
+| Trivy | v0.77.0 | `ci.yml` (`env.TRIVY_VERSION`) and `jenkins/Dockerfile` (`ARG TRIVY_VERSION`) |
+| Jenkins controller | `jenkins/jenkins:lts-jdk21` | `jenkins/Dockerfile` |
+| Jenkins plugins | the pinned list | `jenkins/plugins.txt` |
+| sonar-scanner CLI | 8.5.0.16571 | `jenkins/Dockerfile` |
+| SonarQube | `sonarqube:lts-community` | `scripts/pipeline-proof.sh` |
+| ArgoCD | v3.6.7 | `scripts/pipeline-proof.sh` (`ARGOCD_VERSION`) |
+| kind | v0.33.0 | `ci.yml` |
+| kubectl | v1.33.4 | `ci.yml` and `jenkins/Dockerfile` |
+| Docker CLI in the controller | 27.5.1 | `jenkins/Dockerfile` |
+| local registry | `registry:2.8` | `scripts/pipeline-proof.sh` |
+
+The image tag the pipeline writes into `gitops/dev/deployment.yaml` is the short
+commit SHA, so the cluster ends up running the commit that was built, and the
+pipeline compares the two before it calls the build green.
