@@ -1,5 +1,8 @@
 # devsecops-pipeline
 
+[![ci](https://github.com/AhmedBahaa244/devsecops-pipeline/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/AhmedBahaa244/devsecops-pipeline/actions/workflows/ci.yml)
+[![license: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
 A small URL shortener and the pipeline that has to approve it before it reaches a cluster. Jenkins runs the pipeline, SonarQube holds a quality gate, Trivy scans the image, and ArgoCD is the only thing that deploys.
 
 I built this because my CV lists Jenkins and SonarQube and I had only met them in a lab, where somebody else had already set them up. Here I set them up, the job comes from a file in the repo, and the build goes red when the gates are unhappy. Every sentence below is something the CI asserts; if the behaviour changes, the build fails.
